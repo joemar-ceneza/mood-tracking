@@ -2,30 +2,37 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 
+const PROTECTED_PATHS = ["/dashboard", "/history", "/complete-profile"];
+
+const redirectTo = (req: NextRequest, pathname: string): NextResponse => {
+  const url = req.nextUrl.clone();
+  url.pathname = pathname;
+  return NextResponse.redirect(url);
+};
+
 export async function middleware(req: NextRequest) {
   const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
   const pathname = req.nextUrl.pathname;
+  const isProtectedPath = PROTECTED_PATHS.some((path) => pathname.startsWith(path));
 
-  if (!token) return NextResponse.next();
-
-  const isAuthPage = pathname === "/" || pathname === "/welcome";
-  const isCompleteProfile = pathname === "/complete-profile";
-
-  if (!token.name && isAuthPage && !isCompleteProfile) {
-    const url = req.nextUrl.clone();
-    url.pathname = "/complete-profile";
-    return NextResponse.redirect(url);
+  if (!token) {
+    if (isProtectedPath) return redirectTo(req, "/");
+    return NextResponse.next();
   }
 
-  if (token.name && isCompleteProfile) {
-    const url = req.nextUrl.clone();
-    url.pathname = "/welcome";
-    return NextResponse.redirect(url);
+  const hasCompletedProfile = Boolean(token.name);
+
+  if (!hasCompletedProfile && pathname !== "/complete-profile") {
+    return redirectTo(req, "/complete-profile");
+  }
+
+  if (hasCompletedProfile && (pathname === "/" || pathname === "/complete-profile")) {
+    return redirectTo(req, "/dashboard");
   }
 
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/welcome", "/dashboard/:path*", "/complete-profile"],
+  matcher: ["/", "/dashboard/:path*", "/history", "/complete-profile"],
 };

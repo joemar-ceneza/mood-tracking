@@ -1,7 +1,9 @@
 import CredentialsProvider from "next-auth/providers/credentials";
-import { prisma } from "@/lib/prisma";
-import bcrypt from "bcrypt";
 import type { AuthOptions } from "next-auth";
+import { env } from "@/lib/env";
+import { userService } from "@/lib/services/user.service";
+
+const SESSION_MAX_AGE_SECONDS = 60 * 60;
 
 export const authOptions: AuthOptions = {
   providers: [
@@ -15,44 +17,46 @@ export const authOptions: AuthOptions = {
         if (!credentials?.email || !credentials?.password) {
           throw new Error("Invalid email or password");
         }
+
         const normalizedEmail = credentials.email.toLowerCase().trim();
-        const user = await prisma.user.findUnique({
-          where: { email: normalizedEmail },
-        });
+        const user = await userService.verifyCredentials(normalizedEmail, credentials.password);
         if (!user) {
           throw new Error("Invalid email or password");
         }
-        const isValid = await bcrypt.compare(credentials.password, user.password);
-        if (!isValid) {
-          throw new Error("Invalid email or password");
-        }
+
         return { id: user.id, email: user.email, name: user.name };
       },
     }),
   ],
   session: {
     strategy: "jwt",
-    maxAge: 60 * 60, // 1 hour in seconds
+    maxAge: SESSION_MAX_AGE_SECONDS,
   },
   pages: {
     signIn: "/",
   },
-  secret: process.env.NEXTAUTH_SECRET,
+  secret: env.NEXTAUTH_SECRET,
 
   callbacks: {
     async jwt({ token, user, trigger }) {
       if (user) {
+        token.id = user.id;
         token.name = user.name;
-      } else if (trigger === "update") {
-        const dbUser = await prisma.user.findUnique({
-          where: { email: token.email as string },
-        });
+      } else if (trigger === "update" && token.email) {
+        const dbUser = await userService.findByEmail(token.email);
         token.name = dbUser?.name ?? token.name;
+        token.id = dbUser?.id ?? token.id;
+      }
+      // Sessions created before ids were stored in the token lack token.id
+      if (!token.id && token.email) {
+        const dbUser = await userService.findByEmail(token.email);
+        token.id = dbUser?.id;
       }
       return token;
     },
     async session({ session, token }) {
       if (session.user) {
+        session.user.id = token.id ?? "";
         session.user.name = token.name;
       }
       return session;

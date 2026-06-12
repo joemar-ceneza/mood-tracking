@@ -1,41 +1,27 @@
-import { prisma } from "@/lib/prisma";
-import { NextResponse } from "next/server";
-import bcrypt from "bcrypt";
-import { z } from "zod";
+import type { NextRequest } from "next/server";
+import { userService } from "@/lib/services/user.service";
+import { RegisterSchema } from "@/lib/validations/auth";
+import { ok, fail } from "@/lib/utils";
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
-    const userSchema = z.object({
-      email: z.string().email("Invalid email format").trim().toLowerCase(),
-      password: z.string().min(8, "Password must be at least 8 characters long"),
-    });
-    const body = await req.json();
-    const parsed = userSchema.safeParse(body);
-
+    const body: unknown = await req.json();
+    const parsed = RegisterSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: parsed.error.errors }, { status: 400 });
+      return fail(parsed.error.errors[0]?.message ?? "Invalid input", 400);
     }
+
     const { email, password } = parsed.data;
-    const normalizedEmail = email.toLowerCase().trim();
-    const existingUser = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
+
+    const existingUser = await userService.findByEmail(email);
     if (existingUser) {
-      return NextResponse.json({ error: "An account with this email already exists" }, { status: 409 });
+      return fail("An account with this email already exists", 409);
     }
-    const hashedPassword = await bcrypt.hash(password, 10);
-    const user = await prisma.user.create({
-      data: {
-        email: normalizedEmail,
-        password: hashedPassword,
-      },
-    });
-    return NextResponse.json(
-      { message: "User created successfully", user: { id: user.id, email: user.email } },
-      { status: 201 }
-    );
-  } catch (error) {
-    console.error("Registration error: ", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+
+    const user = await userService.create({ email, password });
+    return ok(user, "User created successfully", 201);
+  } catch (err) {
+    console.error("[POST /api/register]", err);
+    return fail("Internal server error", 500);
   }
 }
